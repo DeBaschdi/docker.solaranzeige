@@ -1,0 +1,31 @@
+#!/bin/bash
+# Copyright (C) 2026 Bastian Kleinschmidt
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# This file is part of Solaranzeige Docker.
+#
+# Solaranzeige Docker is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, version 3 of the License.
+#
+# Solaranzeige Docker is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with Solaranzeige Docker. If not, see <https://www.gnu.org/licenses/>.
+
+set -euo pipefail
+
+plugins=/opt/solaranzeige/defaults/grafana/plugins
+mkdir -p "$plugins"
+while read -r plugin version; do
+    /usr/share/grafana/bin/grafana cli --homepath /usr/share/grafana --pluginsDir "$plugins" \
+        plugins install "$plugin" "$version"
+done <<'PLUGINS'
+briangann-gauge-panel 2.2.0
+fetzerch-sunandmoon-datasource 0.3.3
+grafana-clock-panel 3.2.5
+frser-sqlite-datasource 4.0.6
+PLUGINS
