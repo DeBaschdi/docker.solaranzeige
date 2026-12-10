@@ -25,3 +25,4 @@ root/defaults/www/html/** -text -whitespace
 root/defaults/www/html/index.php text eol=lf !whitespace
 root/defaults/grafana/dashboards/** -text -whitespace
 *.sqlite3 binary
+root/defaults/solaranzeige/config/** -text -whitespace

@@ -1,16 +1,27 @@
 #!/bin/bash
-mkdir -p /tmp/git &>/dev/null
-cd /tmp/git && git clone https://github.com/StefaE/PVForecast.git
-cp -TRv /tmp/git/PVForecast/PVForecast/ /pvforecast/PVForecast/
-cp /tmp/git/PVForecast/*.py /pvforecast/
+# Copyright (C) 2026 Bastian Kleinschmidt
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# This file is part of Solaranzeige Docker.
+#
+# Solaranzeige Docker is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, version 3 of the License.
+#
+# Solaranzeige Docker is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with Solaranzeige Docker. If not, see <https://www.gnu.org/licenses/>.
 
-if [[ ! -f /pvforecast/solcast_light_config.ini ]]; then
-  cp /tmp/git/PVForecast/solcast_light_config.ini /pvforecast/solcast_light_config.ini
-fi
+set -euo pipefail
 
-if [[ ! -f /pvforecast/config.ini ]]; then
-  cp /tmp/git/PVForecast/config.ini /pvforecast/config.ini
-fi
-
-cd /var/www/html && rm -rf /tmp/git
-
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+git clone --depth 1 https://github.com/StefaE/PVForecast.git "$stage"
+sed -i 's/np\.asfarray(valArr, float)/np.asarray(valArr, dtype=float)/' "$stage/PVForecast/dwdforecast.py"
+pvforecast-python -m compileall -q "$stage/PVForecast" "$stage/"*.py
+cp -a "$stage/PVForecast" "$stage/PVForecasts.py" "$stage/SolCastLight.py" /pvforecast/
+cp -an "$stage/config.ini" "$stage/solcast_light_config.ini" /pvforecast/

@@ -1,4 +1,21 @@
 #!/bin/bash
+# Copyright (C) 2026 Bastian Kleinschmidt
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# This file is part of Solaranzeige Docker.
+#
+# Solaranzeige Docker is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, version 3 of the License.
+#
+# Solaranzeige Docker is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with Solaranzeige Docker. If not, see <https://www.gnu.org/licenses/>.
+
 # downloads a local copy of qemu on docker-hub build machines
 curl -L https://github.com/balena-io/qemu/releases/download/v5.2.0%2Bbalena4/qemu-5.2.0.balena4-arm.tar.gz | tar zxvf - -C . && mv qemu-5.2.0+balena4-arm/qemu-arm-static root/qemu-arm-static
 curl -L https://github.com/balena-io/qemu/releases/download/v5.2.0%2Bbalena4/qemu-5.2.0.balena4-aarch64.tar.gz | tar zxvf - -C . && mv qemu-5.2.0+balena4-aarch64/qemu-aarch64-static root/qemu-aarch64-static

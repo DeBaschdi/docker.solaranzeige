@@ -1,0 +1,73 @@
+#!/bin/bash
+# Copyright (C) 2026 Bastian Kleinschmidt
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# This file is part of Solaranzeige Docker.
+#
+# Solaranzeige Docker is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, version 3 of the License.
+#
+# Solaranzeige Docker is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with Solaranzeige Docker. If not, see <https://www.gnu.org/licenses/>.
+
+set -euo pipefail
+
+source_dir=$1
+mode=$2
+target=/var/www/html
+backup_root=/solaranzeige/upgrade-backups
+backup=
+mkdir -p "$target"
+# Old images could leave regular files where these directories now belong.
+for directory in css database; do
+    if [[ -f "$target/$directory" && -d "$source_dir/$directory" ]]; then
+        mkdir -p "$backup_root"
+        if [[ -z "$backup" ]]; then
+            backup=$(mktemp -d "$backup_root/$(date +%Y%m%d-%H%M%S)-XXXXXX")
+        fi
+        mv -T "$target/$directory" "$backup/$directory.before-directory"
+    fi
+done
+while IFS= read -r -d '' file; do
+    relative=${file#"$source_dir/"}
+    destination=$target/$relative
+    case "$relative" in
+        user.config.php|*.user.config.php|*.config.php|*.ini|*.ini.php|*math.php|meldungen_senden.php|pheditor.php|index.php)
+            [[ ! -e "$destination" ]] || continue
+            [[ "$mode" != update ]] || continue
+            ;;
+        database/automation.sqlite3)
+            [[ "$mode" == reset-automation || ! -e "$destination" ]] || continue
+            ;;
+    esac
+    if [[ -e "$destination" ]]; then
+        if [[ "$mode" == seed ]] || cmp -s "$file" "$destination"; then
+            continue
+        fi
+        if [[ -z "$backup" ]]; then
+            mkdir -p "$backup_root"
+            backup=$(mktemp -d "$backup_root/$(date +%Y%m%d-%H%M%S)-XXXXXX")
+        fi
+        install -D -p -m 0640 "$destination" "$backup/$relative"
+    fi
+    mkdir -p "$(dirname "$destination")"
+    staged=$(mktemp "$(dirname "$destination")/.solaranzeige-XXXXXX")
+    install -m 0664 "$file" "$staged"
+    case "$relative" in
+        *.sh) chmod 0775 "$staged" ;;
+        *.php)
+            if head -n 1 "$file" | grep -q '^#!'; then chmod 0775 "$staged"; fi
+            ;;
+    esac
+    chown "${USER_ID:-99}:${GROUP_ID:-100}" "$staged"
+    mv -fT "$staged" "$destination"
+done < <(find "$source_dir" -type f -print0)
+if [[ -n "$backup" ]]; then
+    printf 'Sicherung der ersetzten Programmdateien: %s\n' "$backup"
+fi

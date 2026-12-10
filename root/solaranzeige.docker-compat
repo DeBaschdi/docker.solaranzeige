@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+# Copyright (C) 2026 Bastian Kleinschmidt
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# This file is part of Solaranzeige Docker.
+#
+# Solaranzeige Docker is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, version 3 of the License.
+#
+# Solaranzeige Docker is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with Solaranzeige Docker. If not, see <https://www.gnu.org/licenses/>.
+
+"""Port the Raspberry Pi hardware probes to the container."""
+import re
+import sys
+from pathlib import Path
+
+
+def replace_once(contents, pattern, replacement, name):
+    updated, count = re.subn(pattern, lambda _: replacement, contents, flags=re.MULTILINE)
+    if count != 1:
+        raise SystemExit(f"{name}: expected one upstream match, found {count}")
+    return updated
+
+
+def adapt(path, image_version):
+    contents = path.read_text(encoding="utf-8")
+    if "// Solaranzeige Docker compatibility" in contents:
+        return
+    usb_init = path.name in ("usb_init.php", "multi_usb_init.php")
+    variable = "$Platine_Neu" if usb_init else "$Platine"
+    model_probe = r'^if \(is_file\(\s*"/sys/firmware/devicetree/base/model"\s*\)\) \{\n[\s\S]*?^\}\s*else \{\n  \$Platine(?:_Neu)? = "[^"]*";\n\}'
+    contents = replace_once(
+        contents, model_probe,
+        f'// Solaranzeige Docker compatibility\n{variable} = "Docker Image {image_version}";',
+        path.name,
+    )
+    if usb_init:
+        contents = contents.replace("Raspberry Modell", "Containerversion")
+    else:
+        contents = replace_once(
+            contents,
+            r'^\$shell_befehl = "vcgencmd measure_temp[^\n]*";\n^\$RaspiTemp = shell_exec\( \$shell_befehl \);',
+            "$RaspiTemp = null;",
+            path.name,
+        )
+        contents = replace_once(
+            contents, r'^(\$shell_befehl = "df -l -BG --output=avail /) \| sed -e 1d";',
+            '$shell_befehl = "df -l -BG --output=avail /var/www | sed -e 1d";',
+            path.name,
+        )
+        contents = contents.replace(" auf der SD-Karte / USB Stick ", " im Datenvolume ")
+    with path.open("w", encoding="utf-8", newline="\n") as output:
+        output.write(contents)
+
+
+directory = Path(sys.argv[1])
+version = Path("/opt/solaranzeige/image-version").read_text(encoding="ascii").strip()
+if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", version):
+    raise SystemExit("Invalid Docker image version")
+for name in ("usb_init.php", "multi_usb_init.php", "regler_auslesen.php", "multi_regler_auslesen.php"):
+    adapt(directory / name, version)

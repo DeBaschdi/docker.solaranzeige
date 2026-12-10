@@ -1,0 +1,32 @@
+#!/bin/bash
+# Copyright (C) 2026 Bastian Kleinschmidt
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# This file is part of Solaranzeige Docker.
+#
+# Solaranzeige Docker is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, version 3 of the License.
+#
+# Solaranzeige Docker is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with Solaranzeige Docker. If not, see <https://www.gnu.org/licenses/>.
+
+set -euo pipefail
+
+forecast_ref=25d05dd67fd73b55569d5650d82f73db1cc75acf
+forecast_dir=/opt/solaranzeige/pvforecast
+mkdir -p "$forecast_dir"
+curl -fsSL "https://codeload.github.com/StefaE/PVForecast/tar.gz/$forecast_ref" \
+    | tar -xz --strip-components=1 -C "$forecast_dir"
+# PVForecast 2.11.04 still calls the NumPy 1.x conversion helper.
+sed -i 's/np\.asfarray(valArr, float)/np.asarray(valArr, dtype=float)/' "$forecast_dir/PVForecast/dwdforecast.py"
+"$1" -m venv --system-site-packages /opt/solaranzeige/python
+/opt/solaranzeige/python/bin/pip install --no-cache-dir -r "$forecast_dir/requirements.txt"
+printf '#!/bin/sh\nexec /opt/solaranzeige/python/bin/python "$@"\n' > /usr/local/bin/pvforecast-python
+chmod 0755 /usr/local/bin/pvforecast-python
+pvforecast-python -c 'import pvlib, pandas, scipy, pysolcast, influxdb, influxdb_client'

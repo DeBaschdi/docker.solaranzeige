@@ -1,0 +1,81 @@
+#!/bin/bash
+# Copyright (C) 2026 Bastian Kleinschmidt
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# This file is part of Solaranzeige Docker.
+#
+# Solaranzeige Docker is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, version 3 of the License.
+#
+# Solaranzeige Docker is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with Solaranzeige Docker. If not, see <https://www.gnu.org/licenses/>.
+
+set -euo pipefail
+
+printf '%s\n' 'deb [check-valid-until=no] https://archive.debian.org/debian buster main' \
+    'deb [check-valid-until=no] https://archive.debian.org/debian-security buster/updates main' > /etc/apt/sources.list
+apt-get update
+apt-get install -y --no-install-recommends \
+    apache2 libapache2-mod-fcgid autossh openssh-server usbutils hwinfo sudo cron mc nano rsync \
+    iproute2 net-tools inetutils-ping procps sqlite3 curl wget git tzdata zstd \
+    mosquitto mosquitto-clients libmosquitto1 libssh2-1 libpng16-16 libfreetype6 libjpeg62-turbo \
+    libzip4 libxml2 libsqlite3-0 libcurl4 libreadline7 libssl1.1 libonig5 libbz2-1.0 liblzma5 \
+    fonts-liberation ca-certificates netcdf-bin
+apt-get install -y --no-install-recommends \
+    build-essential autoconf pkg-config re2c xz-utils libmosquitto-dev libssh2-1-dev \
+    libpng-dev libfreetype6-dev libjpeg-dev libonig-dev libzip-dev libxml2-dev \
+    libsqlite3-dev libcurl4-openssl-dev libreadline-dev libssl-dev zlib1g-dev
+
+work=$(mktemp -d)
+tar -xf /usr/src/php.tar.xz --strip-components=1 -C "$work"
+(
+    cd "$work"
+    ./configure --quiet --with-config-file-path="$PHP_INI_DIR" \
+        --with-config-file-scan-dir="$PHP_INI_DIR/conf.d" \
+        --with-openssl --with-curl --with-zlib --with-readline --with-zip \
+        --with-jpeg --with-freetype --with-mysqli --with-pdo-mysql \
+        --enable-gd --enable-mbstring --enable-pcntl --enable-sockets --enable-opcache
+    make -s -j 4
+    make -s install
+    mkdir -p "$PHP_INI_DIR/conf.d"
+    cp php.ini-production "$PHP_INI_DIR/php.ini"
+)
+for module in mosquitto ssh2 apcu; do
+    mkdir "$work/$module-extension"
+    case "$module" in
+        mosquitto) url=https://codeload.github.com/mgdm/Mosquitto-PHP/tar.gz/05aa84ea6712e12e2b4945b7ae70df767a8726aa ;;
+        ssh2) url=https://pecl.php.net/get/ssh2-1.4.1.tgz ;;
+        apcu) url=https://pecl.php.net/get/apcu-5.1.28.tgz ;;
+    esac
+    curl -fsSL "$url" | tar -xz --strip-components=1 -C "$work/$module-extension"
+    (
+        cd "$work/$module-extension"
+        phpize
+        ./configure
+        make -s -j 4
+        make -s install
+    )
+    printf 'extension=%s\n' "$module" > "$PHP_INI_DIR/conf.d/$module.ini"
+done
+printf 'zend_extension=opcache\n' > "$PHP_INI_DIR/conf.d/opcache.ini"
+a2enmod fcgid
+cat > /etc/apache2/conf-available/solaranzeige-php.conf <<'APACHE'
+<Directory /var/www/html>
+    Options +ExecCGI
+    AddHandler fcgid-script .php
+    FcgidWrapper /usr/local/bin/php-cgi .php
+    DirectoryIndex index.php index.html
+</Directory>
+APACHE
+a2enconf solaranzeige-php
+sed -i 's|/var/log/apache2|/var/www/log/apache2|' /etc/apache2/envvars
+ln -s /usr/local/bin/php /usr/bin/php
+ln -s /usr/local/bin/php /usr/bin/php8.3
+mkdir -p /etc/influxdb /etc/grafana /etc/default /run/sshd
+rm -rf "$work" /usr/src/php.tar.xz /var/lib/apt/lists/*

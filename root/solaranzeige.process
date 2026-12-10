@@ -1,50 +1,68 @@
 #!/bin/bash
+# Copyright (C) 2026 Bastian Kleinschmidt
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# This file is part of Solaranzeige Docker.
+#
+# Solaranzeige Docker is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, version 3 of the License.
+#
+# Solaranzeige Docker is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with Solaranzeige Docker. If not, see <https://www.gnu.org/licenses/>.
 
-if [[ ! -f /var/www/log/solaranzeige.log ]]; then
-  touch /var/www/log/solaranzeige.log
-  chmod 777 /var/www/log/solaranzeige.log
+set -euo pipefail
+
+log=/var/www/log/solaranzeige.log
+pids=()
+start() {
+    "$@" &
+    pids+=("$!")
+}
+stop() {
+    trap - TERM INT
+    kill -TERM "${pids[@]}" 2>/dev/null || true
+    wait "${pids[@]}" || true
+}
+trap stop TERM INT
+trap stop EXIT
+
+if [[ "$MOSQUITTO" == yes ]]; then start mosquitto -c /etc/mosquitto/mosquitto.conf; fi
+if [[ "$INFLUXDB" == yes ]]; then start influxd -config /etc/influxdb/influxdb.conf >>/var/www/log/influxdb.log 2>&1; fi
+if [[ "$GRAFANA" == yes ]]; then
+    start runuser -u grafana -- /usr/share/grafana/bin/grafana server \
+        --homepath=/usr/share/grafana --config=/etc/grafana/grafana.ini \
+        cfg:default.paths.data=/var/lib/grafana cfg:default.paths.logs=/var/www/log/grafana \
+        cfg:default.paths.plugins=/var/lib/grafana/plugins cfg:default.paths.provisioning=/etc/grafana/provisioning >>/var/www/log/grafana/console.log 2>&1
 fi
-
-if [[ ! -f /solaranzeige/solaranzeige_cron ]]; then
-  cp /etc/cron.d/solaranzeige_cron /solaranzeige/solaranzeige_cron
-  chmod 777 /solaranzeige/solaranzeige_cron
-fi
-
-solaranzeige_version=$(cat /etc/motd | awk 'END{print}')
-
-PWD=$(pwd)
-echo ""
-echo "Setup Crontab..."
-cp /solaranzeige/solaranzeige_cron /etc/cron.d/solaranzeige_cron
-chmod 0644 /etc/cron.d/solaranzeige_cron
-crontab /etc/cron.d/solaranzeige_cron > /var/www/log/solaranzeige.log
-echo ""
-
-echo "Starting Services..." >> /var/www/log/solaranzeige.log
-if [[ "${MOSQUITTO}" = "yes" ]]; then
-  mosquitto -c /etc/mosquitto/mosquitto.conf >> /var/www/log/solaranzeige.log &disown
+start bash -c '
+    . /etc/apache2/envvars
+    mkdir -p "$APACHE_RUN_DIR" "$APACHE_LOCK_DIR" "$APACHE_LOG_DIR"
+    exec /usr/sbin/apache2 -DFOREGROUND
+'
+if [[ -f /var/www/html/user.config.php ]]; then
+    # Keep existing user schedules while using the packaged Python dependencies.
+    sed -E 's@/usr/bin/python3 (PVForecasts\.py|SolCastLight\.py)@/usr/local/bin/pvforecast-python \1@g' /solaranzeige/solaranzeige_cron > /run/solaranzeige.cron
+    crontab /run/solaranzeige.cron
+    start cron -f
 else
-  echo "Mosquitto is disabled..." >> /var/www/log/solaranzeige.log
+    printf '%s\n' 'Ersteinrichtung: docker exec -it Solaranzeige /solaranzeige/setup' >>"$log"
 fi
-if [[ "${INFLUXDB}" = "yes" ]]; then
-  service influxdb start >> /var/www/log/solaranzeige.log
-else
-  echo "Influxdb is disabled..." >> /var/www/log/solaranzeige.log
+image_version=$(< /opt/solaranzeige/image-version)
+application_version=$(< /opt/solaranzeige/version)
+if [[ -s /solaranzeige/.active-solaranzeige-version ]]; then
+    application_version=$(< /solaranzeige/.active-solaranzeige-version)
 fi
-
-service grafana-server start >> /var/www/log/solaranzeige.log
-service apache2 start >> /var/www/log/solaranzeige.log
-service cron start >> /var/www/log/solaranzeige.log
-service ssh stop
-
-echo "" >> /var/www/log/solaranzeige.log
-echo "###############################################################################" >> /var/www/log/solaranzeige.log
-echo "# If u Like my Work, please Donate https://paypal.me/DeBaschdi Thank You ! :) #" >> /var/www/log/solaranzeige.log
-echo "###############################################################################" >> /var/www/log/solaranzeige.log
-echo "" >> /var/www/log/solaranzeige.log
-echo "#########################################################################" >> /var/www/log/solaranzeige.log
-echo "# Image Version 0.2.2 $LEGACY                                          #" >> /var/www/log/solaranzeige.log
-echo "# Running Solaranzeige $solaranzeige_version #" >> /var/www/log/solaranzeige.log
-echo "#########################################################################" >> /var/www/log/solaranzeige.log
-echo "" >> /var/www/log/solaranzeige.log
-tail -f /var/www/log/solaranzeige.log
+if [[ ! -s /etc/motd ]] || ! grep -Fq "Version $application_version" /etc/motd; then
+    printf 'Solaranzeige Version %s\n' "$application_version" > /etc/motd
+fi
+printf '\n%s\nDocker image %s%s\nSolaranzeige %s\nSupport the project via PayPal\nhttps://www.paypal.com/donate/?hosted_button_id=VGZH87355T94S\n%s\n' \
+    '====================================================================' "$image_version" "${LEGACY:+ · $LEGACY}" \
+    "$application_version" '====================================================================' >>"$log"
+start tail -n 30 -F "$log"
+wait -n "${pids[@]}"

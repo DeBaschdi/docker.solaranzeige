@@ -1,4 +1,23 @@
 <?xml version="1.0"?>
+<!--
+Copyright (C) 2026 Bastian Kleinschmidt
+SPDX-License-Identifier: AGPL-3.0-only
+
+This file is part of Solaranzeige Docker.
+
+Solaranzeige Docker is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, version 3 of the License.
+
+Solaranzeige Docker is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with Solaranzeige Docker. If not, see <https://www.gnu.org/licenses/>.
+-->
+
 <Container version="2">
   <Name>Solaranzeige</Name>
   <Repository>takealug/solaranzeige:amd64</Repository>
@@ -109,4 +128,5 @@
   <Config Name="PVForecast" Target="/pvforecast" Default="" Mode="rw" Description="Container Path: /pvforecast" Type="Path" Display="always" Required="false" Mask="false">/mnt/cache/docker/appdata/solaranzeige/pvforecast/</Config>
   <Config Name="Mosquitto Port" Target="1883" Default="" Mode="tcp" Description="Container Port: 1883" Type="Port" Display="always" Required="false" Mask="false">1883</Config>
   <Config Name="Influx Port" Target="8086" Default="" Mode="tcp" Description="Container Port: 8086" Type="Port" Display="always" Required="false" Mask="false">8086</Config>
+  <Config Name="Grafana Service" Target="GRAFANA" Default="yes" Mode="" Description="Set to no to disable the local Grafana server." Type="Variable" Display="always" Required="false" Mask="false">yes</Config>
 </Container>

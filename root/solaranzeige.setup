@@ -1,70 +1,43 @@
 #!/bin/bash
-echo "##################################"
-echo "# Initial Setup for Solaranzeige #"
-echo "##################################"
-echo ""
+# Copyright (C) 2026 Bastian Kleinschmidt
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# This file is part of Solaranzeige Docker.
+#
+# Solaranzeige Docker is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, version 3 of the License.
+#
+# Solaranzeige Docker is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with Solaranzeige Docker. If not, see <https://www.gnu.org/licenses/>.
 
-echo "create necessary files/directories..."
-mkdir -p /tmp/git &>/dev/null
-mkdir -p /var/www/html &>/dev/null
-mkdir -p /var/www/html/phpinc &>/dev/null
-mkdir -p /var/www/html/css &>/dev/null
-mkdir -p /var/www/html/database &>/dev/null
-mkdir -p /var/www/html/images &>/dev/null
-mkdir -p /var/www/log &>/dev/null
-mkdir -p /var/www/pipe &>/dev/null
-mkdir -p /solaranzeige &>/dev/null
-mkdir -p /solaranzeige/config &>/dev/null
-mkdir -p /var/www/log/apache2 &>/dev/null
-mkdir -p /pvforecast &>/dev/null
-mkdir -p /run/mosquitto &>/dev/null
+set -euo pipefail
 
-if [[ ! -f /var/www/log/solaranzeige.log ]]; then
-  touch /var/www/log/solaranzeige.log
+config=/var/www/html/user.config.php
+if [[ -f "$config" ]]; then
+    if [[ "${1:-}" != -f ]]; then
+        printf '%s\n' 'Setup bereits abgeschlossen. Mit -f kannst du die Erstkonfiguration erneut öffnen.'
+        exit 0
+    fi
+    cp -a "$config" "$config.before-setup"
 fi
-
-if [[ ! -f /var/www/log/update.log ]]; then
-  touch /var/www/log/update.log
+install -m 0664 /var/www/html/user.config.neu.php "$config"
+chown "${USER_ID:-99}:${GROUP_ID:-100}" "$config"
+"${EDITOR:-mcedit}" "$config"
+php -l "$config"
+if [[ "${INFLUXDB:-yes}" == yes ]]; then
+    database=$(php -r 'require $argv[1]; echo $InfluxDBLokal ?: "solaranzeige";' "$config")
+    escaped=${database//\\/\\\\}
+    escaped=${escaped//\"/\\\"}
+    curl -fsS --max-time 10 -XPOST http://127.0.0.1:8086/query \
+        --data-urlencode "q=CREATE DATABASE \"$escaped\"" >/dev/null
+    curl -fsS --max-time 10 -XPOST http://127.0.0.1:8086/query \
+        --data-urlencode 'q=CREATE DATABASE "steuerung"' >/dev/null
+    php /var/www/html/demo_daten_erzeugen.php
 fi
-
-echo ""
-echo "downloading Main Program..."
-cd /tmp/git && git clone https://github.com/DeBaschdi/solar_config.git
-cp -R /tmp/git/solar_config/html /var/www
-cp -R /tmp/git/solar_config/www /var
-cp -R /tmp/git/solar_config/solaranzeige /
-cp -R /tmp/git/solar_config/influxdb /var/lib
-cp -R /tmp/git/solar_config/grafana /var/lib
-
-chmod -R 777 /solaranzeige
-chmod -R 777 /var/www
-chmod -R 777 /var/lib/influxdb
-chmod -R 777 /var/lib/grafana
-chmod -R 777 /pvforecast
-chmod -R 777 /run/mosquitto
-
-su -s /bin/bash -c "TERM=xterm /usr/local/sbin/solaranzeige.update"
-
-echo ""
-echo "Installing PVForecast..."
-su -s /bin/bash -c "TERM=xterm /usr/local/sbin/pvforecast.update"
-
-chmod +x /solaranzeige/setup
-chmod +x /solaranzeige/statusmail
-chmod +x /solaranzeige/support
-
-cd /var/www/html && rm -rf /tmp/git
-
-echo ""
-echo "Installing Grafana Plugins..."
-grafana-cli plugins install fetzerch-sunandmoon-datasource
-grafana-cli plugins install briangann-gauge-panel
-
-echo ""
-echo "##############################################################################################"
-echo "# Initial Setup for Solaranzeige completed, please run /solaranzeige/setup for Configuration #"
-echo "# example : docker exec -ti Solaranzeige /solaranzeige/setup                                 #"
-echo "##############################################################################################"
-echo ""
-
-tail -f /var/www/log/solaranzeige.log
+printf '%s\n' 'Setup abgeschlossen. Starte den Container neu, um die Geräteabfrage zu aktivieren.'

@@ -1,127 +1,160 @@
 #!/bin/bash
-set -e
-set -f
+# Copyright (C) 2026 Bastian Kleinschmidt
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# This file is part of Solaranzeige Docker.
+#
+# Solaranzeige Docker is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, version 3 of the License.
+#
+# Solaranzeige Docker is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with Solaranzeige Docker. If not, see <https://www.gnu.org/licenses/>.
 
-USERNAME="root"
+set -euo pipefail
 
-if [[ -z "${LEGACY}" ]]; then
-  LEGACY=' '
+defaults=/opt/solaranzeige/defaults
+state=/solaranzeige/.application-version
+version=$(< /opt/solaranzeige/version)
+export USER_ID=${USER_ID:-${PUID:-99}} GROUP_ID=${GROUP_ID:-${PGID:-100}}
+export TIMEZONE=${TIMEZONE:-Europe/Berlin} TZ=${TIMEZONE:-Europe/Berlin}
+export UPDATE=${UPDATE:-yes} MOSQUITTO=${MOSQUITTO:-yes}
+export INFLUXDB=${INFLUXDB:-yes} GRAFANA=${GRAFANA:-yes}
+
+if [[ ! -f "/usr/share/zoneinfo/$TIMEZONE" ]]; then
+    printf 'Ungültige Zeitzone: %s\n' "$TIMEZONE" >&2
+    exit 1
 fi
-
-if [[ -z "${TIMEZONE}" ]]; then
-  TIMEZONE='Europe/Berlin'
+ln -sfn "/usr/share/zoneinfo/$TIMEZONE" /etc/localtime
+printf '%s\n' "$TIMEZONE" > /etc/timezone
+php_settings=$(mktemp)
+printf 'date.timezone = "%s"\nlog_errors = On\nerror_log = /var/www/log/php.log\n' "$TIMEZONE" > "$php_settings"
+if [[ -n "${PHP_INI_DIR:-}" ]]; then
+    install -m 0644 "$php_settings" "$PHP_INI_DIR/conf.d/90-solaranzeige.ini"
+else
+    install -m 0644 "$php_settings" /etc/php/7.3/mods-available/solaranzeige.ini
+    phpenmod solaranzeige
 fi
-
-if [[ -z "${GROUP_ID}" ]]; then
-  GROUP_ID='100'
+rm -f "$php_settings"
+mkdir -p /var/www/{log/apache2,log/grafana,pipe,html} /solaranzeige /pvforecast \
+    /var/lib/{influxdb,grafana/plugins,mosquitto} /run/{mosquitto,sshd}
+touch /var/www/log/{update.log,solaranzeige.log,php.log}
+chown www-data:www-data /var/www/log/php.log
+cp -an "$defaults/solaranzeige/." /solaranzeige/
+mkdir -p /solaranzeige/config/{cron,www,pvforecast}
+config_alias() {
+    local relative=$1 destination=$2 link=/solaranzeige/config/$1
+    if [[ -f "$link" && ! -L "$link" ]]; then
+        local contents
+        contents=$(< "$link")
+        if [[ "${contents%/}" == "$destination" ]]; then
+            ln -sfn "$destination" "$link"
+        fi
+    elif [[ ! -e "$link" && ! -L "$link" ]]; then
+        ln -s "$destination" "$link"
+    fi
+}
+config_alias cron/solaranzeige_cron /solaranzeige/solaranzeige_cron
+config_alias www/html /var/www/html
+config_alias pvforecast/config.ini /pvforecast/config.ini
+config_alias pvforecast/solcast_light_config.ini /pvforecast/solcast_light_config.ini
+config_alias pvforecast/live /pvforecast
+chmod +x /solaranzeige/{statusmail,support,update-steuerung}
+if [[ ! -e /solaranzeige/solaranzeige_cron ]]; then
+    install -m 0664 /opt/solaranzeige/solaranzeige_cron /solaranzeige/solaranzeige_cron
 fi
-
-if [[ -z "${USER_ID}" ]]; then
-  USER_ID='99'
+if [[ ! -f "$state" ]] || [[ $(< "$state") != "$version" ]]; then
+    # Retain the previous setup script, but keep the documented command current.
+    if [[ -f /solaranzeige/setup ]] && [[ ! -L /solaranzeige/setup ]]; then
+        mkdir -p /solaranzeige/upgrade-backups
+        cp -an /solaranzeige/setup /solaranzeige/upgrade-backups/setup-before-7.0.2
+        ln -sfn /usr/local/sbin/solaranzeige.setup /solaranzeige/setup
+    fi
+    status=/var/www/html/index.php
+    if [[ -f "$status" ]] && [[ $(tr -d '\r' <"$status" | sha256sum | cut -d' ' -f1) == 16605277c4c35380b3c447ff74ca9de9bda83435869ff040c89eb3c7ce6f116b ]]; then
+        mkdir -p /solaranzeige/upgrade-backups
+        mv -T "$status" /solaranzeige/upgrade-backups/index-before-7.0.2.php
+    fi
+    /usr/local/sbin/solaranzeige.install-files "$defaults/www/html" upgrade
+    /usr/local/sbin/pheditor-upgrade.php
+    seed=/opt/solaranzeige/pvforecast
+    if [[ -d /pvforecast/PVForecast ]]; then
+        mkdir -p /solaranzeige/upgrade-backups
+        forecast_backup=$(mktemp -d /solaranzeige/upgrade-backups/pvforecast-before-7.0.2-XXXXXX)
+        cp -a /pvforecast/PVForecast "$forecast_backup/"
+        for script in PVForecasts.py SolCastLight.py; do
+            if [[ -f /pvforecast/$script ]]; then cp -a "/pvforecast/$script" "$forecast_backup/"; fi
+        done
+    fi
+    cp -a "$seed/PVForecast" "$seed/PVForecasts.py" "$seed/SolCastLight.py" /pvforecast/
+    cp -an "$seed/config.ini" "$seed/solcast_light_config.ini" /pvforecast/
+    printf '%s\n' "$version" > /solaranzeige/.active-solaranzeige-version
+    printf '%s\n' "$version" > "$state"
 fi
-
-if [[ -z "${UPDATE}" ]]; then
-  UPDATE='no'
+if [[ "$GRAFANA" == yes ]]; then
+    if [[ -s /var/lib/grafana/grafana.db ]] && [[ ! -e /solaranzeige/.grafana-13-migration ]]; then
+        mkdir -p /solaranzeige/upgrade-backups
+        sqlite3 /var/lib/grafana/grafana.db ".backup /solaranzeige/upgrade-backups/grafana-before-13.db"
+        chmod 0600 /solaranzeige/upgrade-backups/grafana-before-13.db
+        /usr/local/sbin/grafana-migrate.py /var/lib/grafana/grafana.db >>/var/www/log/solaranzeige.log
+        for incompatible in agenty-flowcharting-panel yesoreyeram-boomtable-panel; do
+            if [[ -d /var/lib/grafana/plugins/$incompatible ]]; then
+                directory=$(mktemp -d /solaranzeige/upgrade-backups/grafana-plugin-XXXXXX)
+                mv "/var/lib/grafana/plugins/$incompatible" "$directory/"
+            fi
+        done
+        touch /solaranzeige/.grafana-13-migration
+    fi
+    if [[ ! -s /var/lib/grafana/grafana.db ]] || [[ -f /var/lib/grafana/.solaranzeige-dashboards ]]; then
+        mkdir -p /etc/grafana/provisioning/{dashboards,datasources}
+        cp "$defaults/grafana/dashboards.yaml" /etc/grafana/provisioning/dashboards/
+        cp "$defaults/grafana/datasources.yaml" /etc/grafana/provisioning/datasources/
+        touch /var/lib/grafana/.solaranzeige-dashboards
+    fi
+    for bundled in "$defaults/grafana/plugins/"*; do
+        [[ -d "$bundled" ]] || continue
+        installed=/var/lib/grafana/plugins/${bundled##*/}
+        if [[ -f "$installed/plugin.json" ]]; then
+            if ! php -r '
+                $old = json_decode(file_get_contents($argv[1]), true)["info"]["version"] ?? "0";
+                $new = json_decode(file_get_contents($argv[2]), true)["info"]["version"] ?? "0";
+                exit(version_compare($old, $new, "<") ? 0 : 1);
+            ' "$installed/plugin.json" "$bundled/plugin.json"; then
+                continue
+            fi
+            mkdir -p /solaranzeige/upgrade-backups
+            directory=$(mktemp -d /solaranzeige/upgrade-backups/grafana-plugin-XXXXXX)
+            mv "$installed" "$directory/"
+        fi
+        cp -an "$bundled" "$installed"
+    done
+    chown -R grafana:grafana /var/lib/grafana /var/www/log/grafana
 fi
-
-if [[ -z "${MOSQUITTO}" ]]; then
-  MOSQUITTO='yes'
+cp /solaranzeige/config/grafana/grafana.ini /etc/grafana/
+cp /solaranzeige/config/grafana/grafana-server /etc/default/
+cp /solaranzeige/config/influxdb/influxdb.conf /etc/influxdb/
+cp /solaranzeige/config/mosquitto/mosquitto.conf /etc/mosquitto/
+touch /var/www/log/mosquitto.log
+chown mosquitto:mosquitto /run/mosquitto /var/lib/mosquitto /var/www/log/mosquitto.log
+if ! getent group "$GROUP_ID" >/dev/null; then
+    groupadd --gid "$GROUP_ID" solaranzeige
 fi
-
-if [[ -z "${INFLUXDB}" ]]; then
-  INFLUXDB='yes'
+usermod -aG "$(getent group "$GROUP_ID" | cut -d: -f1)" www-data
+chown "$USER_ID:$GROUP_ID" /var/www/html /solaranzeige /pvforecast
+find /var/www/html /solaranzeige/config -type d -exec chgrp "$GROUP_ID" {} + -exec chmod g+rwxs {} +
+find /solaranzeige/config -type f -exec chgrp "$GROUP_ID" {} + -exec chmod g+rw {} +
+chgrp "$GROUP_ID" /solaranzeige/solaranzeige_cron /pvforecast/{config,solcast_light_config}.ini
+chmod g+rw /solaranzeige/solaranzeige_cron /pvforecast/{config,solcast_light_config}.ini
+chmod g+w /solaranzeige /pvforecast
+chmod 0775 /var/www/pipe
+chgrp www-data /var/www/pipe
+if [[ "$UPDATE" == yes ]] && [[ -f /var/www/html/user.config.php ]]; then
+    /usr/local/sbin/solaranzeige.update >>/var/www/log/update.log 2>&1 || \
+        printf '%s\n' 'Solaranzeige-Update nicht verfügbar. Lokale Programmdateien bleiben aktiv.' >>/var/www/log/solaranzeige.log
 fi
-
-ln -fs /usr/share/zoneinfo/${TIMEZONE} /etc/localtime
-dpkg-reconfigure -f noninteractive tzdata
-
-echo "${USERNAME}:x:${USER_ID}:${GROUP_ID}:${USERNAME}:/:/sbin/nologin" >> /etc/passwd
-echo "${USERNAME}:!::0:::::" >> /etc/shadow
-
-if ! getent group ${GROUP_ID}; then
-  echo "${USERNAME}:x:${GROUP_ID}:" >> /etc/group
-fi
-
-if [[ ! -f /var/www/html/user.config.php ]]; then
-  /usr/local/sbin/solaranzeige.setup
-fi
-
-#Install Missing Files after possible Container Update
-if [[ ! -f /var/www/html/automation.web.php ]]; then
-  echo "Install Steuerung...."
-  /usr/local/sbin/steuerung.setup
-fi
-
-if [[ ! -f /var/www/html/pheditor.php ]]; then
-  echo "create new files/directories..."
-  if [[ -f /var/www/html/database ]]; then
-    rm /var/www/html/database
-  fi
-  if [[ -f /var/www/html/css ]]; then
-    rm /var/www/html/css
-  fi
-  mkdir -p /tmp/git
-  mkdir -p /var/www/html
-  mkdir -p /var/www/html/phpinc
-  mkdir -p /var/www/html/css
-  mkdir -p /var/www/html/database
-  mkdir -p /var/www/html/images
-  mkdir -p /var/www/log
-  mkdir -p /var/www/pipe
-  mkdir -p /solaranzeige
-  mkdir -p /solaranzeige/config
-  mkdir -p /var/www/log/apache2
-  mkdir -p /pvforecast
-  mkdir -p /run/mosquitto
-  cd /tmp/git && git clone https://github.com/DeBaschdi/solar_config.git
-  mv /solaranzeige/solaranzeige_cron /tmp
-  cp -R /tmp/git/solar_config/solaranzeige /
-  mv /tmp/solaranzeige_cron /solaranzeige
-  cd /var/www/html && rm -rf /tmp/git
-  su -s /bin/bash -c "TERM=xterm /usr/local/sbin/solaranzeige.update"
-  su -s /bin/bash -c "TERM=xterm /usr/local/sbin/pvforecast.update"
-  curl -s 'https://raw.githubusercontent.com/DeBaschdi/solar_config/master/html/pheditor.php' > /var/www/html/pheditor.php
-  UPDATE='no'
-fi
-
-if [[ "${UPDATE}" = "yes" ]]; then
-  /usr/local/sbin/solaranzeige.update
-  /usr/local/sbin/pvforecast.update
-fi
-
-# Restore Config Files
-cp /solaranzeige/config/grafana/grafana.ini /etc/grafana/ &>/dev/null
-cp /solaranzeige/config/grafana/grafana-server /etc/default/ &>/dev/null
-cp /solaranzeige/config/influxdb/influxdb.conf /etc/influxdb/ &>/dev/null
-cp /solaranzeige/config/mosquitto/mosquitto.conf /etc/mosquitto/ &>/dev/null
-
-#alter Premissions
-mkdir -p /run/mosquitto 
-chown -R ${USER_ID}:${GROUP_ID} /solaranzeige
-chown -R ${USER_ID}:${GROUP_ID} /var/www
-chown -R ${USER_ID}:${GROUP_ID} /pvforecast
-chown -R ${USER_ID}:${GROUP_ID} /var/lib/influxdb
-chown -R ${USER_ID}:${GROUP_ID} /var/lib/grafana
-chmod -R 777 /solaranzeige
-chmod -R 777 /pvforecast
-chmod -R 777 /var/www
-chmod -R 777 /var/lib/influxdb
-chmod -R 777 /var/lib/grafana
-chmod -R 777 /run/mosquitto
-
-# Download current Quick Access
-curl -s 'https://raw.githubusercontent.com/DeBaschdi/solar_config/master/html/index.php' > /var/www/html/index.php
-
-# Download Current Remote Support
-curl -s 'https://raw.githubusercontent.com/DeBaschdi/solar_config/master/solaranzeige/support' > /solaranzeige/support
-
-
-# Hack usb_init.php
-sed -i 's/file_get_contents("\/sys\/firmware\/devicetree\/base\/model")/"Docker Image 0.2.0"/g' /var/www/html/usb_init.php
-sed -i 's/Raspberry Modell kann eingetragen werden/Containerversion kann eingetragen werden/g' /var/www/html/usb_init.php
-
-# Hack regler_auslesen.php
-sed -i 's/$shell_befehl = "/$shell_befehl =  "echo 200"; \/\/++++Docker Hack++++ "/g' /var/www/html/multi_regler_auslesen.php
-sed -i 's/$shell_befehl = "/$shell_befehl =  "echo 200"; \/\/++++Docker Hack++++ "/g' /var/www/html/regler_auslesen.php
-
-su -s /bin/bash -c "TERM=xterm /usr/local/sbin/solaranzeige.process"
+exec /usr/local/sbin/solaranzeige.process

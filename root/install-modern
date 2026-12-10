@@ -1,0 +1,57 @@
+#!/bin/bash
+# Copyright (C) 2026 Bastian Kleinschmidt
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# This file is part of Solaranzeige Docker.
+#
+# Solaranzeige Docker is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, version 3 of the License.
+#
+# Solaranzeige Docker is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with Solaranzeige Docker. If not, see <https://www.gnu.org/licenses/>.
+
+set -euo pipefail
+
+apt-get update
+apt-get install -y --no-install-recommends \
+    autossh openssh-server usbutils hwinfo sudo cron mc nano rsync \
+    iproute2 net-tools inetutils-ping procps sqlite3 curl wget git tzdata \
+    mosquitto mosquitto-clients libmosquitto1 libssh2-1t64 libpng16-16t64 \
+    libfreetype6 libjpeg62-turbo libonig5 libzip5 fonts-liberation \
+    python3-venv python3-elementpath python3-protobuf python3-bs4 python3-requests \
+    python3-numpy python3-pandas python3-h5py python3-tables python3-netcdf4 \
+    python3-scipy python3-influxdb python3-astral python3-yaml python3-isodate \
+    netcdf-bin
+
+apt-get install -y --no-install-recommends \
+    libmosquitto-dev libssh2-1-dev libpng-dev libfreetype-dev libjpeg-dev \
+    libonig-dev libzip-dev
+docker-php-ext-configure gd --with-freetype --with-jpeg
+docker-php-ext-install -j 4 gd mysqli pdo_mysql sockets zip pcntl
+pecl install ssh2-1.4.1 apcu-5.1.28
+docker-php-ext-enable ssh2 apcu opcache
+work=$(mktemp -d)
+curl -fsSL https://codeload.github.com/mgdm/Mosquitto-PHP/tar.gz/05aa84ea6712e12e2b4945b7ae70df767a8726aa \
+    | tar -xz --strip-components=1 -C "$work"
+(
+    cd "$work"
+    phpize
+    ./configure
+    make -j 4
+    make install
+)
+docker-php-ext-enable mosquitto
+rm -rf "$work"
+apt-get purge -y --auto-remove libmosquitto-dev libssh2-1-dev libpng-dev libfreetype-dev libjpeg-dev libonig-dev libzip-dev
+ln -s /usr/local/bin/php /usr/bin/php
+ln -s /usr/local/bin/php /usr/bin/php8.3
+cp "$PHP_INI_DIR/php.ini-production" "$PHP_INI_DIR/php.ini"
+mkdir -p /etc/influxdb /etc/grafana /etc/default /run/sshd
+sed -i 's|/var/log/apache2|/var/www/log/apache2|' /etc/apache2/envvars
+rm -rf /var/lib/apt/lists/* /tmp/pear
