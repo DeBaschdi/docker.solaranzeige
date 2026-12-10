@@ -1,0 +1,97 @@
+Kessel
+Kesselruecklauf
+PufferUnten
+PufferOben
+Boiler
+Abgas
+VorlaufMK0
+RaumMK0
+
+
+
+
+
+
+
+
+
+
+
+
+/*******************************************
+ Hier sind alle Parameter, die bekannt sind.
+ Die ersten 20 Zeilen werden nur beachtet.
+ Die Werte, die ausgelesen werden sollen 
+ bitte nach oben kopieren.
+ Weitere einfach dazu fügen geht nicht!
+*******************************************/
+/*******************************************
+ Gültige Parameter für Scheitholzkessel [8]
+*******************************************/
+Tuer
+Geblaese
+Kessel
+Kesselruecklauf
+PufferUnten
+PufferMitte
+PufferOben
+Boiler
+Abgas
+STMotorObenIst
+STMotorUntenIst
+HKPumpe1
+HKPumpe2
+STMotorObenSoll
+STMotorUntenSoll
+RestSauerstoff
+Kollektor
+BoilerUntenSoll
+RaumMK1
+RaumMK2
+VorlaufMK1
+VorlaufMK2
+Aussentemperatur
+Pufferladezustand
+Pufferpumpe
+BWT_Ruecklauf
+BWT_Mitte
+Brenner
+BoilerObenSoll
+Brauchwasser
+
+
+
+
+
+/*******************************************
+ Gültige Parameter für Pelletofen bis 30kW 
+ [10] Dezimal = 16  $WR_Adresse = "16";
+*******************************************/
+Ist noch nicht implementier. Wenn nötig
+Bitte Info an support@solaranzeige.de
+
+
+
+
+
+
+/*******************************************
+ Gültige Parameter für Pelletofen über 35kW 
+ [18]   Dezimal = 24  $WR_Adresse = "24";
+*******************************************/
+Kessel
+Kesselruecklauf
+Fremdwaerme
+Abgas
+PufferOben
+PufferUnten
+Boiler
+BoilerUnten
+Aussen
+VorlaufMK0
+RaumMK0
+VorlaufMK1
+RaumMK1
+Pelletsvorrat
+
+
